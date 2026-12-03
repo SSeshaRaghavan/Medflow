@@ -164,3 +164,31 @@ DEMO_MODE = config('DEMO_MODE', default=True, cast=bool)
 RAZORPAY_KEY_ID = config('RAZORPAY_KEY_ID', default='')
 RAZORPAY_KEY_SECRET = config('RAZORPAY_KEY_SECRET', default='')
 RAZORPAY_WEBHOOK_SECRET = config('RAZORPAY_WEBHOOK_SECRET', default='')
+
+SENTRY_DSN = config('SENTRY_DSN', default='')
+if SENTRY_DSN and not RUNNING_TESTS:
+    try:
+        import sentry_sdk
+        from sentry_sdk.integrations.django import DjangoIntegration
+
+        def _scrub_sentry_event(event, hint):
+            req = event.get('request')
+            if isinstance(req, dict):
+                req.pop('data', None)
+                req.pop('cookies', None)
+                headers = req.get('headers')
+                if isinstance(headers, dict):
+                    for h in ('Authorization', 'authorization', 'Cookie', 'cookie', 'X-Razorpay-Signature'):
+                        headers.pop(h, None)
+            event.pop('user', None)
+            return event
+
+        sentry_sdk.init(
+            dsn=SENTRY_DSN,
+            integrations=[DjangoIntegration()],
+            send_default_pii=False,
+            traces_sample_rate=config('SENTRY_TRACES_SAMPLE_RATE', default=0.1, cast=float),
+            before_send=_scrub_sentry_event,
+        )
+    except ImportError:
+        pass

@@ -23,6 +23,7 @@ razorpay==2.0.1
 reportlab==5.1.0
 requests==2.34.2
 s3transfer==0.19.3
+sentry-sdk==3.0.2
 six==1.17.0
 sqlparse==0.6.1
 tzdata==2026.6

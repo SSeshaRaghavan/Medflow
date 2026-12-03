@@ -1,0 +1,15 @@
+name: Pre-Demo Wake-Up Ping
+
+on:
+  workflow_dispatch:
+
+jobs:
+  wake:
+    name: Wake Cloud API & Verify /health/
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping backend /health/ endpoint
+        if: ${{ vars.BACKEND_HEALTH_URL != '' }}
+        run: |
+          echo "Waking backend at ${{ vars.BACKEND_HEALTH_URL }}/health/..."
+          curl -fsSL --retry 6 --retry-delay 10 --max-time 30 "${{ vars.BACKEND_HEALTH_URL }}/health/"
