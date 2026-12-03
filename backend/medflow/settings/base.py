@@ -25,6 +25,7 @@ INSTALLED_APPS = [
     'prescriptions',
     'records',
     'notifications',
+    'payments',
 ]
 
 MIDDLEWARE = [
@@ -158,3 +159,8 @@ CACHES = {
 }
 
 RUNNING_TESTS = 'test' in sys.argv
+
+DEMO_MODE = config('DEMO_MODE', default=True, cast=bool)
+RAZORPAY_KEY_ID = config('RAZORPAY_KEY_ID', default='')
+RAZORPAY_KEY_SECRET = config('RAZORPAY_KEY_SECRET', default='')
+RAZORPAY_WEBHOOK_SECRET = config('RAZORPAY_WEBHOOK_SECRET', default='')

@@ -103,3 +103,8 @@ export const notificationApi = {
 export const analyticsApi = {
   getWorkload: () => api.get('/appointments/analytics/'),
 };
+
+export const paymentApi = {
+  createOrder: (payload) => api.post('/payments/orders/', payload),
+  verifyPayment: (payload) => api.post('/payments/verify/', payload),
+};

@@ -14,4 +14,5 @@ urlpatterns = [
     path('api/prescriptions/', include('prescriptions.urls')),
     path('api/records/', include('records.urls')),
     path('api/notifications/', include('notifications.urls')),
+    path('api/payments/', include('payments.urls')),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

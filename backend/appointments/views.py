@@ -479,23 +479,24 @@ class ConsultationChatView(APIView):
 
 
 class ProcessPaymentView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsPatient]
 
     @transaction.atomic
     def post(self, request):
         appointment_id = request.data.get('appointment_id')
-        doctor_id = request.data.get('doctor_id')
         payment_method = request.data.get('payment_method', 'card')
-        amount = request.data.get('amount', 50.00)
         txn_id = f"TXN-{uuid.uuid4().hex[:12].upper()}"
+        server_fee = 500.00
 
         if appointment_id:
             try:
                 appointment = Appointment.objects.select_for_update().get(pk=appointment_id)
+                if appointment.patient != request.user:
+                    return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
+                server_fee = float(appointment.consultation_fee)
                 appointment.payment_status = 'paid'
                 appointment.payment_id = txn_id
-                appointment.consultation_fee = amount
-                appointment.save(update_fields=['payment_status', 'payment_id', 'consultation_fee', 'updated_at'])
+                appointment.save(update_fields=['payment_status', 'payment_id', 'updated_at'])
             except Appointment.DoesNotExist:
                 return Response({'error': 'Appointment not found.'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -503,7 +504,7 @@ class ProcessPaymentView(APIView):
             'status': 'success',
             'transaction_id': txn_id,
             'payment_method': payment_method,
-            'amount': amount,
+            'amount': server_fee,
             'timestamp': timezone.now().isoformat(),
         }, status=status.HTTP_200_OK)
 

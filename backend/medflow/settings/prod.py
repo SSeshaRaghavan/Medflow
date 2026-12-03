@@ -62,3 +62,8 @@ CSRF_COOKIE_SAMESITE = 'Lax'
 SECURE_HSTS_SECONDS = config('SECURE_HSTS_SECONDS', default=31536000, cast=int)
 SECURE_HSTS_INCLUDE_SUBDOMAINS = config('SECURE_HSTS_INCLUDE_SUBDOMAINS', default=True, cast=bool)
 SECURE_HSTS_PRELOAD = config('SECURE_HSTS_PRELOAD', default=True, cast=bool)
+
+if DEMO_MODE and RAZORPAY_KEY_ID.startswith('rzp_live_'):
+    raise ImproperlyConfigured('Live Razorpay keys (rzp_live_) are forbidden when DEMO_MODE=True.')
+if not DEMO_MODE and RAZORPAY_KEY_ID.startswith('rzp_test_'):
+    raise ImproperlyConfigured('Test Razorpay keys (rzp_test_) cannot be used when DEMO_MODE=False.')

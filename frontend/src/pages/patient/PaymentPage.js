@@ -7,36 +7,48 @@ import {
   Lock,
   ArrowLeft,
   Loader2,
-  Smartphone,
-  Wallet,
+  AlertCircle,
+  RefreshCw,
   Calendar,
   Clock,
-  User
+  User,
+  FlaskConical
 } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { appointmentApi, doctorApi } from '../../api';
+import { paymentApi, doctorApi } from '../../api';
+import { useAuth } from '../../contexts/AuthContext';
 import ThemeToggle from '../../components/ThemeToggle';
+
+function loadRazorpayCheckoutScript() {
+  return new Promise((resolve) => {
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 
 export default function PaymentPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   const appointmentId = searchParams.get('appointment_id');
   const doctorId = searchParams.get('doctor_id');
   const dateParam = searchParams.get('date');
   const slotParam = searchParams.get('slot') || '10:00 AM';
 
-  const [paymentMethod, setPaymentMethod] = useState('card');
-  const [cardNumber, setCardNumber] = useState('4532 •••• •••• 8892');
-  const [cardExpiry, setCardExpiry] = useState('12/28');
-  const [cardCvc, setCardCvc] = useState('482');
-  const [cardName, setCardName] = useState('Alex Chen');
-  const [upiId, setUpiId] = useState('alex.chen@okaxis');
-
-  const [processing, setProcessing] = useState(false);
-  const [paymentSuccess, setPaymentSuccess] = useState(false);
+  const [paymentState, setPaymentState] = useState('idle'); // idle | processing | verifying | success | failed
+  const [errorMessage, setErrorMessage] = useState('');
   const [receiptData, setReceiptData] = useState(null);
   const [doctorInfo, setDoctorInfo] = useState(null);
+  const [demoMode, setDemoMode] = useState(true);
 
   const consultationFee = Number(doctorInfo?.doctor_profile?.consultation_fee) || 500.00;
   const platformFee = 15.00;
@@ -55,69 +67,132 @@ export default function PaymentPage() {
     }
   }, [doctorId]);
 
-  const handlePay = async (e) => {
-    e.preventDefault();
-    try {
-      setProcessing(true);
-      await new Promise((res) => setTimeout(res, 1200));
+  const handlePayWithRazorpay = async () => {
+    setErrorMessage('');
+    setPaymentState('processing');
 
-      const { data } = await appointmentApi.processPayment({
+    try {
+      const scriptLoaded = await loadRazorpayCheckoutScript();
+      if (!scriptLoaded || !window.Razorpay) {
+        setPaymentState('failed');
+        setErrorMessage('Unable to load Razorpay Checkout script. Check your network connection and retry.');
+        return;
+      }
+
+      const { data: orderData } = await paymentApi.createOrder({
         appointment_id: appointmentId || undefined,
         doctor_id: doctorId || undefined,
-        amount: totalAmount,
-        payment_method: paymentMethod,
       });
 
-      setReceiptData({
-        transaction_id: data.transaction_id,
-        amount: totalAmount,
-        method: paymentMethod,
-        timestamp: new Date().toLocaleString(),
-        appointment_id: appointmentId,
-        date: dateParam || new Date().toISOString().split('T')[0],
-        slot: slotParam,
+      setDemoMode(Boolean(orderData.demo_mode || String(orderData.key_id || '').startsWith('rzp_test_')));
+
+      const options = {
+        key: orderData.key_id,
+        amount: orderData.amount_paise,
+        currency: orderData.currency || 'INR',
+        name: 'MedFlow Telehealth',
+        description: `Consultation + ₹15 Platform Fee`,
+        order_id: orderData.order_id,
+        prefill: {
+          name: user?.full_name || `${user?.first_name || ''} ${user?.last_name || ''}`.trim(),
+          email: user?.email || '',
+          contact: user?.phone || '',
+        },
+        theme: { color: '#2563eb' },
+        handler: async (response) => {
+          setPaymentState('verifying');
+          try {
+            const { data: verified } = await paymentApi.verifyPayment({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            });
+            setReceiptData({
+              transaction_id: verified.razorpay_payment_id,
+              order_id: verified.order_id,
+              amount: (verified.amount_paise || orderData.amount_paise) / 100,
+              timestamp: new Date().toLocaleString(),
+              date: dateParam || new Date().toISOString().split('T')[0],
+              slot: slotParam,
+            });
+            setPaymentState('success');
+            toast.success('Consultation payment verified and confirmed!');
+          } catch (err) {
+            setPaymentState('failed');
+            setErrorMessage(err.response?.data?.error || 'Signature verification failed. Please try again.');
+            toast.error('Payment signature verification failed.');
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setPaymentState('failed');
+            setErrorMessage('Payment checkout was closed before completion. You can safely retry.');
+          },
+        },
+      };
+
+      const rzp = new window.Razorpay(options);
+      rzp.on('payment.failed', (resp) => {
+        setPaymentState('failed');
+        setErrorMessage(resp?.error?.description || 'Payment authorization declined in test mode.');
+        toast.error('Payment failed. Please try again.');
       });
-      setPaymentSuccess(true);
-      toast.success('Consultation payment verified and processed!');
-    } catch {
-      toast.error('Payment authorization failed. Please try again.');
-    } finally {
-      setProcessing(false);
+      rzp.open();
+    } catch (err) {
+      setPaymentState('failed');
+      setErrorMessage(
+        err.response?.data?.error || 'Unable to create Razorpay order right now. Please try again.'
+      );
+      toast.error('Unable to initiate checkout.');
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors py-10 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-4xl mx-auto">
-        <div className="flex items-center justify-between mb-8">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors py-8 px-4 sm:px-6 lg:px-8">
+      <div className="max-w-4xl mx-auto space-y-6">
+        {demoMode && (
+          <div
+            role="status"
+            className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 flex items-center justify-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200"
+          >
+            <FlaskConical size={16} className="shrink-0" />
+            <span>DEMO MODE: test payments only — no real money will be charged.</span>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between">
           <Link to="/patient" className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
             <ArrowLeft size={16} /> Return to Dashboard
           </Link>
           <div className="flex items-center gap-3">
             <ThemeToggle />
             <div className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400">
-              <Lock size={12} /> 256-Bit SSL Secured
+              <Lock size={12} /> Razorpay Encrypted Checkout
             </div>
           </div>
         </div>
 
-        {paymentSuccess ? (
-          <div className="bg-white dark:bg-slate-900 p-8 sm:p-12 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 text-center max-w-xl mx-auto animate-in zoom-in-95 duration-200">
-            <div className="w-20 h-20 rounded-3xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center text-emerald-600 mx-auto mb-6 shadow-inner">
+        {paymentState === 'success' ? (
+          <div className="bg-white dark:bg-slate-900 p-8 sm:p-12 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 text-center max-w-xl mx-auto">
+            <div className="w-20 h-20 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center text-emerald-600 mx-auto mb-6">
               <CheckCircle2 size={44} />
             </div>
 
             <h1 className="text-2xl font-black text-slate-900 dark:text-white mb-2">
-              Payment Confirmed!
+              Payment Verified!
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-6">
-              Your consultation booking fee has been processed. A digital invoice and receipt has been logged in your patient account.
+              Your test-mode consultation fee has been verified by the server and recorded in your account.
             </p>
 
-            <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-5 text-left border border-slate-200/80 dark:border-slate-700/80 mb-6 space-y-2.5 text-xs">
+            <div className="bg-slate-50 dark:bg-slate-800/60 rounded-xl p-5 text-left border border-slate-200 dark:border-slate-700 mb-6 space-y-2.5 text-xs">
               <div className="flex justify-between pb-2 border-b border-slate-200 dark:border-slate-700">
-                <span className="text-slate-500 dark:text-slate-400">Transaction ID:</span>
+                <span className="text-slate-500 dark:text-slate-400">Payment ID:</span>
                 <span className="font-mono font-bold text-slate-900 dark:text-white">{receiptData?.transaction_id}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500 dark:text-slate-400">Order ID:</span>
+                <span className="font-mono text-slate-800 dark:text-slate-200">{receiptData?.order_id}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500 dark:text-slate-400">Scheduled Date:</span>
@@ -129,195 +204,98 @@ export default function PaymentPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500 dark:text-slate-400">Total Paid:</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400 text-sm">₹{receiptData?.amount.toFixed(2)}</span>
+                <span className="font-bold text-emerald-600 dark:text-emerald-400 text-sm">₹{receiptData?.amount?.toFixed(2)}</span>
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-3">
-              <button
-                type="button"
-                onClick={() => navigate('/patient')}
-                className="btn-primary flex-1 py-3"
-              >
-                Go to My Consultations
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/patient')}
+              className="btn-primary w-full py-3"
+            >
+              Go to My Consultations
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            <div className="lg:col-span-7 bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-3xl shadow-xl border border-slate-200 dark:border-slate-800">
-              <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
-                Consultation Payment Gateway
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mb-6">
-                Choose your preferred payment method to finalize clinical ticket reservation.
-              </p>
-
-              <div className="grid grid-cols-3 gap-3 mb-6">
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('card')}
-                  className={`p-3.5 rounded-2xl border text-center transition-all ${
-                    paymentMethod === 'card'
-                      ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-bold shadow-sm'
-                      : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 font-medium'
-                  }`}
-                >
-                  <CreditCard className="mx-auto mb-1.5" size={20} />
-                  <span className="text-xs block">Card</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('upi')}
-                  className={`p-3.5 rounded-2xl border text-center transition-all ${
-                    paymentMethod === 'upi'
-                      ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-bold shadow-sm'
-                      : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 font-medium'
-                  }`}
-                >
-                  <Smartphone className="mx-auto mb-1.5" size={20} />
-                  <span className="text-xs block">UPI / Instant</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('wallet')}
-                  className={`p-3.5 rounded-2xl border text-center transition-all ${
-                    paymentMethod === 'wallet'
-                      ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-bold shadow-sm'
-                      : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 font-medium'
-                  }`}
-                >
-                  <Wallet className="mx-auto mb-1.5" size={20} />
-                  <span className="text-xs block">Apple / GPay</span>
-                </button>
+            <div className="lg:col-span-7 bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 space-y-5">
+              <div>
+                <h1 className="text-xl font-bold text-slate-900 dark:text-white mb-1">
+                  Consultation Payment (Razorpay Test Mode)
+                </h1>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Order amounts are calculated securely by the server. Never trust client-side prices.
+                </p>
               </div>
 
-              <form onSubmit={handlePay} className="space-y-4">
-                {paymentMethod === 'card' && (
-                  <>
-                    <div>
-                      <label className="label">Name on Card</label>
-                      <input
-                        type="text"
-                        required
-                        value={cardName}
-                        onChange={(e) => setCardName(e.target.value)}
-                        className="input"
-                        placeholder="John Doe"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="label">Card Number</label>
-                      <div className="relative">
-                        <input
-                          type="text"
-                          required
-                          value={cardNumber}
-                          onChange={(e) => setCardNumber(e.target.value)}
-                          className="input pr-10 font-mono"
-                          placeholder="4532 0000 0000 0000"
-                        />
-                        <CreditCard size={18} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label className="label">Expiry Date</label>
-                        <input
-                          type="text"
-                          required
-                          value={cardExpiry}
-                          onChange={(e) => setCardExpiry(e.target.value)}
-                          className="input text-center font-mono"
-                          placeholder="MM/YY"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="label">CVV / CVC</label>
-                        <input
-                          type="password"
-                          required
-                          maxLength={4}
-                          value={cardCvc}
-                          onChange={(e) => setCardCvc(e.target.value)}
-                          className="input text-center font-mono"
-                          placeholder="•••"
-                        />
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {paymentMethod === 'upi' && (
-                  <div>
-                    <label className="label">Virtual Payment Address (UPI ID)</label>
-                    <input
-                      type="text"
-                      required
-                      value={upiId}
-                      onChange={(e) => setUpiId(e.target.value)}
-                      className="input"
-                      placeholder="username@bank"
-                    />
-                    <p className="text-[11px] text-slate-500 mt-1.5">
-                      Supported: Google Pay, PhonePe, Paytm, BHIM UPI
-                    </p>
+              {paymentState === 'failed' && errorMessage && (
+                <div role="alert" className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 flex items-start gap-3 text-xs text-rose-800 dark:text-rose-200">
+                  <AlertCircle size={18} className="shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                  <div className="space-y-1">
+                    <p className="font-bold">Payment Not Completed</p>
+                    <p>{errorMessage}</p>
                   </div>
+                </div>
+              )}
+
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2 text-xs text-slate-600 dark:text-slate-300">
+                <p className="font-bold text-slate-900 dark:text-white">Test Credentials for Client Demo:</p>
+                <ul className="list-disc list-inside space-y-1">
+                  <li><strong>UPI Success:</strong> <code className="font-mono">success@razorpay</code></li>
+                  <li><strong>UPI Failure:</strong> <code className="font-mono">failure@razorpay</code></li>
+                  <li><strong>Visa Test Card:</strong> <code className="font-mono">4100 2800 0000 1007</code> (any future expiry + CVV, 4–10 digit OTP)</li>
+                </ul>
+              </div>
+
+              <button
+                type="button"
+                onClick={handlePayWithRazorpay}
+                disabled={paymentState === 'processing' || paymentState === 'verifying'}
+                className="btn-primary w-full py-3.5 text-sm font-bold tracking-wide"
+              >
+                {(paymentState === 'processing' || paymentState === 'verifying') ? (
+                  <Loader2 size={18} className="animate-spin" />
+                ) : paymentState === 'failed' ? (
+                  <RefreshCw size={18} />
+                ) : (
+                  <CreditCard size={18} />
                 )}
+                {paymentState === 'processing'
+                  ? 'Creating Server Order…'
+                  : paymentState === 'verifying'
+                  ? 'Verifying Signature…'
+                  : paymentState === 'failed'
+                  ? `Retry Payment (₹${totalAmount.toFixed(2)})`
+                  : `Pay ₹${totalAmount.toFixed(2)} with Razorpay`}
+              </button>
 
-                {paymentMethod === 'wallet' && (
-                  <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 text-center space-y-2">
-                    <p className="text-xs text-slate-600 dark:text-slate-300">
-                      Express one-touch biometric verification enabled for your device.
-                    </p>
-                    <div className="inline-flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white bg-white dark:bg-slate-900 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700">
-                      <Lock size={14} className="text-emerald-500" /> Apple Pay & Google Wallet Ready
-                    </div>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={processing}
-                  className="btn-primary w-full py-3.5 text-sm font-bold tracking-wide mt-6 shadow-xl shadow-blue-500/20"
-                >
-                  {processing ? <Loader2 size={18} className="animate-spin" /> : null}
-                  {processing ? 'Authorizing Payment…' : `Pay ₹${totalAmount.toFixed(2)} & Confirm Ticket`}
-                </button>
-              </form>
-
-              <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                 <span className="flex items-center gap-1">
-                  <ShieldCheck size={14} className="text-emerald-500" /> Cancellation policy: 50% refund up to 1h prior
+                  <ShieldCheck size={14} className="text-emerald-500" /> Cancellation: 50% refund up to 1h prior
                 </span>
-                <span>PCI-DSS Level 1</span>
+                <span>Signature-Verified Checkout</span>
               </div>
             </div>
 
-            <div className="lg:col-span-5 bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-3xl shadow-xl border border-slate-200 dark:border-slate-800 space-y-6">
+            <div className="lg:col-span-5 bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 space-y-6">
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">
+                <h2 className="text-base font-bold text-slate-900 dark:text-white mb-1">
                   Transparent Consultation Breakdown
-                </h3>
+                </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Standardized pricing with ₹15 platform convenience fee
                 </p>
               </div>
 
-              <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-200/70 dark:border-slate-700/70 space-y-3">
+              <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-xl border border-slate-200/70 dark:border-slate-700/70 space-y-3">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold">
                     <User size={20} />
                   </div>
                   <div>
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                       {doctorInfo?.full_name || 'Dr. Medical Specialist'}
-                    </h4>
+                    </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {doctorInfo?.doctor_profile?.specialty || 'General Practitioner'}
                     </p>
@@ -343,7 +321,7 @@ export default function PaymentPage() {
                 </div>
                 <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300">
                   <span>Platform Convenience Fee</span>
-                  <span className="text-purple-600 dark:text-purple-400 font-semibold">₹{platformFee.toFixed(2)}</span>
+                  <span className="text-blue-600 dark:text-blue-400 font-semibold">₹{platformFee.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between text-xs text-slate-600 dark:text-slate-300">
                   <span>Doctor Net Share (90%)</span>
@@ -366,4 +344,3 @@ export default function PaymentPage() {
     </div>
   );
 }
-
