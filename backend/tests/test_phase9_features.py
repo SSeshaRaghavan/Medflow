@@ -106,7 +106,7 @@ class Phase9FeaturesTestCase(TestCase):
         appt = Appointment.objects.create(
             patient=self.patient_user,
             doctor=self.doctor_user,
-            scheduled_date=date.today(),
+            scheduled_date=date.today() + timedelta(days=1),
             time_slot='02:00 PM',
             chief_complaint='Knee sprain',
             consultation_fee=600.00,
@@ -190,6 +190,13 @@ class Phase9FeaturesTestCase(TestCase):
         self.assertIn('vacation mode', book_res.data['error'])
 
     def test_health_vault_item_and_sharing(self):
+        Appointment.objects.create(
+            patient=self.patient_user,
+            doctor=self.doctor_user,
+            scheduled_date=date.today(),
+            time_slot='10:00 AM',
+            chief_complaint='Vault review consult',
+        )
         self.client.force_authenticate(user=self.patient_user)
         create_res = self.client.post('/api/records/vault/', {
             'title': 'Lipid Profile Report',

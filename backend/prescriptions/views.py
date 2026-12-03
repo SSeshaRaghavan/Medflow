@@ -7,7 +7,7 @@ from django.utils import timezone
 from django.db import transaction
 from django.conf import settings
 from .models import Prescription, PrescriptionItem
-from records.models import MedicalRecord
+from records.models import MedicalRecord, RecordAccessLog
 from appointments.models import Appointment
 from accounts.models import User
 from accounts.permissions import IsDoctor, IsPatient
@@ -119,11 +119,8 @@ class PrescriptionFinalizeView(APIView):
         return Response(PrescriptionSerializer(prescription, context={'request': request}).data)
 
 
-from rest_framework_simplejwt.tokens import AccessToken
-
-
 class PrescriptionDownloadPDFView(APIView):
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, pk):
         try:
@@ -132,18 +129,6 @@ class PrescriptionDownloadPDFView(APIView):
             raise Http404('Prescription not found.')
 
         user = request.user
-        if not user or user.is_anonymous:
-            token_str = request.query_params.get('token')
-            if token_str:
-                try:
-                    validated_token = AccessToken(token_str)
-                    user_id = validated_token.get('user_id')
-                    user = User.objects.get(pk=user_id)
-                except Exception:
-                    return Response({'error': 'Invalid or expired token.'}, status=status.HTTP_401_UNAUTHORIZED)
-            else:
-                return Response({'error': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
-
         can_access = (
             user == prescription.patient or
             user == prescription.doctor or
@@ -155,6 +140,17 @@ class PrescriptionDownloadPDFView(APIView):
 
         if not can_access:
             return Response({'error': 'Unauthorized to access this prescription document.'}, status=status.HTTP_403_FORBIDDEN)
+
+        xff = request.META.get('HTTP_X_FORWARDED_FOR', '')
+        ip = xff.split(',')[0].strip() if xff else request.META.get('REMOTE_ADDR')
+        RecordAccessLog.objects.create(
+            actor=user,
+            action='download_rx_pdf',
+            resource_type='Prescription',
+            resource_id=str(prescription.id),
+            target_patient_id=prescription.patient_id,
+            ip_address=ip or None,
+        )
 
         file_ready = False
         if prescription.pdf_file and prescription.pdf_file.name:

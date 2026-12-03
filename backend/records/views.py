@@ -1,12 +1,27 @@
-from rest_framework import generics, permissions, status
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from django.utils import timezone
 from datetime import timedelta
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework import generics, permissions, status
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
 from accounts.models import User
 from appointments.models import Appointment
-from .models import MedicalRecord, HealthVaultItem
-from .serializers import MedicalRecordSerializer, HealthVaultItemSerializer
+from .models import HealthVaultItem, MedicalRecord, RecordAccessLog
+from .serializers import HealthVaultItemSerializer, MedicalRecordSerializer
+
+
+def log_record_access(request, action, resource_type, resource_id='', target_patient_id=None):
+    xff = request.META.get('HTTP_X_FORWARDED_FOR', '')
+    ip = xff.split(',')[0].strip() if xff else request.META.get('REMOTE_ADDR')
+    RecordAccessLog.objects.create(
+        actor=request.user if request.user.is_authenticated else None,
+        action=action,
+        resource_type=resource_type,
+        resource_id=str(resource_id),
+        target_patient_id=target_patient_id,
+        ip_address=ip or None,
+    )
 
 
 class MedicalRecordListView(generics.ListCreateAPIView):
@@ -27,6 +42,7 @@ class MedicalRecordListView(generics.ListCreateAPIView):
                     patient_id=patient_id,
                 ).exists()
                 if has_care_assignment:
+                    log_record_access(self.request, 'list_patient_records', 'MedicalRecord', '', patient_id)
                     return MedicalRecord.objects.filter(patient_id=patient_id).select_related(
                         'doctor', 'doctor__doctor_profile', 'appointment', 'patient'
                     )
@@ -41,11 +57,14 @@ class MedicalRecordListView(generics.ListCreateAPIView):
         return MedicalRecord.objects.none()
 
     def perform_create(self, serializer):
-        if self.request.user.role != User.Role.DOCTOR and self.request.user.role != User.Role.ADMIN:
-            raise permissions.exceptions.PermissionDenied('Only treating practitioners can record clinical timeline entries.')
+        if self.request.user.role not in (User.Role.DOCTOR, User.Role.ADMIN):
+            raise PermissionDenied('Only treating practitioners can record clinical timeline entries.')
         patient_id = self.request.data.get('patient_id')
-        patient = User.objects.get(id=patient_id, role=User.Role.PATIENT)
-        serializer.save(doctor=self.request.user, patient=patient)
+        if not patient_id:
+            raise ValidationError({'patient_id': 'patient_id is required.'})
+        patient = get_object_or_404(User, id=patient_id, role=User.Role.PATIENT)
+        record = serializer.save(doctor=self.request.user, patient=patient)
+        log_record_access(self.request, 'create_record', 'MedicalRecord', record.id, patient.id)
 
 
 class MedicalRecordDetailView(generics.RetrieveAPIView):
@@ -68,8 +87,9 @@ class MedicalRecordDetailView(generics.RetrieveAPIView):
             can_access = Appointment.objects.filter(doctor=user, patient=record.patient).exists()
 
         if not can_access:
-            raise permissions.exceptions.PermissionDenied('You do not have authorization to view this medical record.')
+            raise PermissionDenied('You do not have authorization to view this medical record.')
 
+        log_record_access(self.request, 'view_record', 'MedicalRecord', record.id, record.patient_id)
         return record
 
 
@@ -84,15 +104,22 @@ class HealthVaultListView(generics.ListCreateAPIView):
         elif user.role == User.Role.DOCTOR:
             patient_id = self.request.query_params.get('patient_id')
             if patient_id:
+                has_care_rel = Appointment.objects.filter(doctor=user, patient_id=patient_id).exists()
+                if not has_care_rel:
+                    raise PermissionDenied('Only consulting doctors for this patient can view shared Health Vault files.')
+                log_record_access(self.request, 'view_shared_vault', 'HealthVaultItem', '', patient_id)
                 return HealthVaultItem.objects.filter(
                     patient_id=patient_id,
                     shared_with_doctor_until__gte=timezone.now()
                 )
             return HealthVaultItem.objects.none()
-        return HealthVaultItem.objects.all()
+        elif user.role == User.Role.ADMIN:
+            return HealthVaultItem.objects.all()
+        return HealthVaultItem.objects.none()
 
     def perform_create(self, serializer):
-        serializer.save(patient=self.request.user)
+        item = serializer.save(patient=self.request.user)
+        log_record_access(self.request, 'upload_vault_item', 'HealthVaultItem', item.id, self.request.user.id)
 
 
 class HealthVaultShareToggleView(APIView):
@@ -108,6 +135,13 @@ class HealthVaultShareToggleView(APIView):
                 item.shared_with_doctor_until = timezone.now() + timedelta(hours=24)
                 is_shared = True
             item.save(update_fields=['shared_with_doctor_until'])
+            log_record_access(
+                request,
+                'share_vault_enabled' if is_shared else 'share_vault_revoked',
+                'HealthVaultItem',
+                item.id,
+                request.user.id,
+            )
             return Response({
                 'is_shared': is_shared,
                 'shared_until': item.shared_with_doctor_until.isoformat() if item.shared_with_doctor_until else None,
@@ -115,5 +149,3 @@ class HealthVaultShareToggleView(APIView):
             })
         except HealthVaultItem.DoesNotExist:
             return Response({'error': 'Health vault item not found.'}, status=status.HTTP_404_NOT_FOUND)
-
-

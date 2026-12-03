@@ -1,6 +1,9 @@
 from django.test import TestCase, Client
+from django.utils import timezone
 from accounts.models import User, DoctorProfile, PatientProfile
-from records.models import MedicalRecord
+from appointments.models import Appointment, MutualRating
+from prescriptions.models import Prescription
+from records.models import MedicalRecord, HealthVaultItem, RecordAccessLog
 
 
 class RoleSecurityTestCase(TestCase):
@@ -123,4 +126,84 @@ class RoleSecurityTestCase(TestCase):
         res_stats = self.client.get('/api/auth/admin/stats/')
         self.assertEqual(res_stats.status_code, 200)
         self.assertIn('total_users', res_stats.json())
+
+    def test_unrelated_doctor_cannot_read_shared_health_vault(self):
+        HealthVaultItem.objects.create(
+            patient=self.unrelated_patient,
+            title='Private MRI Report',
+            shared_with_doctor_until=timezone.now() + timezone.timedelta(hours=12),
+        )
+        self.client.force_login(self.doctor)
+        res = self.client.get(f'/api/records/vault/?patient_id={self.unrelated_patient.id}')
+        self.assertEqual(res.status_code, 403)
+
+    def test_social_login_cannot_escalate_to_admin_or_auto_verify_doctor(self):
+        res_admin = self.client.post('/api/auth/social-login/', {
+            'email': 'attacker@medflow.demo',
+            'role': 'admin',
+        }, content_type='application/json')
+        self.assertEqual(res_admin.status_code, 403)
+
+        res_existing_admin = self.client.post('/api/auth/social-login/', {
+            'email': self.admin.email,
+            'role': 'patient',
+        }, content_type='application/json')
+        self.assertEqual(res_existing_admin.status_code, 403)
+
+        res_doc = self.client.post('/api/auth/social-login/', {
+            'email': 'new_oauth_doc@medflow.demo',
+            'role': 'doctor',
+        }, content_type='application/json')
+        self.assertEqual(res_doc.status_code, 200)
+        doc_user = User.objects.get(email='new_oauth_doc@medflow.demo')
+        self.assertFalse(doc_user.doctor_profile.is_verified)
+
+    def test_mutual_rating_hides_internal_notes_from_patient_and_blocks_strangers(self):
+        appt = Appointment.objects.create(
+            patient=self.patient,
+            doctor=self.doctor,
+            queue_number=1,
+            scheduled_date=timezone.localdate(),
+            chief_complaint='Follow-up',
+            status=Appointment.Status.COMPLETED,
+        )
+        MutualRating.objects.create(
+            appointment=appt,
+            patient=self.patient,
+            doctor=self.doctor,
+            patient_star_rating=5,
+            doctor_internal_notes='Staff-only observation',
+        )
+
+        self.client.force_login(self.unrelated_patient)
+        stranger_res = self.client.get(f'/api/appointments/{appt.id}/rate/')
+        self.assertEqual(stranger_res.status_code, 403)
+
+        self.client.force_login(self.patient)
+        pat_res = self.client.get(f'/api/appointments/{appt.id}/rate/')
+        self.assertEqual(pat_res.status_code, 200)
+        self.assertNotIn('doctor_internal_notes', pat_res.json())
+
+    def test_record_and_prescription_access_creates_audit_log_and_blocks_strangers(self):
+        rx = Prescription.objects.create(
+            patient=self.patient,
+            doctor=self.doctor,
+            diagnosis='Routine check',
+            status=Prescription.Status.FINALIZED,
+            finalized_at=timezone.now(),
+        )
+        self.client.force_login(self.unrelated_patient)
+        stranger_pdf = self.client.get(f'/api/prescriptions/{rx.id}/pdf/')
+        self.assertEqual(stranger_pdf.status_code, 403)
+
+        self.client.force_login(self.patient)
+        ok_pdf = self.client.get(f'/api/prescriptions/{rx.id}/pdf/')
+        self.assertEqual(ok_pdf.status_code, 200)
+        self.assertTrue(
+            RecordAccessLog.objects.filter(
+                actor=self.patient,
+                action='download_rx_pdf',
+                resource_id=str(rx.id),
+            ).exists()
+        )
 

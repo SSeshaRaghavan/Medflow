@@ -51,3 +51,24 @@ class HealthVaultItem(models.Model):
         return f'{self.title} ({self.patient.get_full_name()})'
 
 
+class RecordAccessLog(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    actor = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='record_access_logs')
+    action = models.CharField(max_length=50)
+    resource_type = models.CharField(max_length=50)
+    resource_id = models.CharField(max_length=64, blank=True)
+    target_patient_id = models.UUIDField(null=True, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'record_access_logs'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['target_patient_id', '-created_at'], name='audit_pat_created_idx'),
+        ]
+
+    def __str__(self):
+        return f'{self.action} on {self.resource_type}:{self.resource_id}'
+
+

@@ -5,6 +5,8 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework_simplejwt.tokens import RefreshToken
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
+from datetime import timedelta
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Q
 from django.core.cache import cache
@@ -23,13 +25,21 @@ from .permissions import IsPatient, IsDoctor, IsAdmin
 
 class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
+    throttle_scope = 'login'
 
 
 class SocialLoginView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_scope = 'login'
 
     @transaction.atomic
     def post(self, request):
+        if not getattr(settings, 'DEMO_MODE', False):
+            return Response(
+                {'error': 'Verified OAuth ID token exchange is required when DEMO_MODE is disabled.'},
+                status=status.HTTP_501_NOT_IMPLEMENTED,
+            )
+
         provider = request.data.get('provider', 'google')
         email = request.data.get('email', '').strip().lower()
         first_name = request.data.get('first_name', '')
@@ -39,15 +49,22 @@ class SocialLoginView(APIView):
         if not email:
             return Response({'error': 'Email is required for social authentication.'}, status=status.HTTP_400_BAD_REQUEST)
 
+        if role == User.Role.ADMIN:
+            return Response({'error': 'Administrator role cannot be provisioned via social login.'}, status=status.HTTP_403_FORBIDDEN)
+
         user = User.objects.filter(email=email).first()
+        if user and user.role == User.Role.ADMIN:
+            return Response({'error': 'Administrator accounts must sign in with password credentials.'}, status=status.HTTP_403_FORBIDDEN)
+
         if not user:
             if not first_name:
                 first_name = email.split('@')[0].capitalize()
+            assigned_role = role if role in (User.Role.PATIENT, User.Role.DOCTOR) else User.Role.PATIENT
             user = User.objects.create_user(
                 email=email,
                 first_name=first_name,
                 last_name=last_name or 'User',
-                role=role if role in User.Role.values else User.Role.PATIENT,
+                role=assigned_role,
             )
             user.set_unusable_password()
             user.save()
@@ -60,7 +77,7 @@ class SocialLoginView(APIView):
                     defaults={
                         'license_number': f'OAUTH-{provider.upper()[:3]}-{str(user.id)[:6].upper()}',
                         'specialty': 'General Physician',
-                        'is_verified': True,
+                        'is_verified': False,
                         'is_accepting_patients': True,
                     }
                 )
@@ -341,19 +358,20 @@ class AdminRevokeDoctorView(APIView):
 
 class SendOTPView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_scope = 'otp'
 
     def post(self, request):
-        import random
+        import secrets
         contact_target = request.data.get('contact_target', '').strip()
         otp_type = request.data.get('otp_type', 'signup')
         if not contact_target:
             return Response({'error': 'Contact target (phone/email) is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        mobile_code = f'{random.randint(100000, 999999)}'
-        email_code = f'{random.randint(100000, 999999)}'
+        mobile_code = f'{secrets.randbelow(900000) + 100000}'
+        email_code = f'{secrets.randbelow(900000) + 100000}'
 
         from .models import OTPVerification
-        record, _ = OTPVerification.objects.update_or_create(
+        OTPVerification.objects.update_or_create(
             contact_target=contact_target,
             otp_type=otp_type,
             defaults={
@@ -362,17 +380,20 @@ class SendOTPView(APIView):
                 'is_verified': False,
             }
         )
-        return Response({
+        payload = {
             'message': 'Dual OTP generated and dispatched.',
             'contact_target': contact_target,
             'otp_type': otp_type,
-            'dev_mobile_otp': mobile_code,
-            'dev_email_otp': email_code,
-        }, status=status.HTTP_200_OK)
+        }
+        if settings.DEBUG or getattr(settings, 'DEMO_MODE', False):
+            payload['dev_mobile_otp'] = mobile_code
+            payload['dev_email_otp'] = email_code
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class VerifyOTPView(APIView):
     permission_classes = [permissions.AllowAny]
+    throttle_scope = 'otp'
 
     def post(self, request):
         contact_target = request.data.get('contact_target', '').strip()
@@ -388,6 +409,9 @@ class VerifyOTPView(APIView):
 
         if not record:
             return Response({'error': 'No pending OTP verification request found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if record.created_at < timezone.now() - timedelta(minutes=10):
+            return Response({'error': 'OTP has expired. Please request a new code.'}, status=status.HTTP_400_BAD_REQUEST)
 
         if record.mobile_code != mobile_code or record.email_code != email_code:
             return Response({'error': 'Invalid mobile or email verification code.'}, status=status.HTTP_400_BAD_REQUEST)

@@ -3,6 +3,7 @@ from rest_framework import generics, status, permissions
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
+from datetime import datetime
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Max, Count, Sum
@@ -306,8 +307,24 @@ class CancelAppointmentView(APIView):
             refund_amount = float(appointment.consultation_fee) + float(appointment.platform_fee)
             refund_status_str = '100%_doctor_cancellation_full_refund'
         else:
-            refund_amount = round(float(appointment.consultation_fee) * 0.50, 2)
-            refund_status_str = '50%_patient_cancellation_refund'
+            hours_until_slot = 2.0
+            if appointment.scheduled_date and appointment.time_slot:
+                try:
+                    slot_time = datetime.strptime(appointment.time_slot.strip(), '%I:%M %p').time()
+                    slot_dt = timezone.make_aware(
+                        datetime.combine(appointment.scheduled_date, slot_time),
+                        timezone.get_current_timezone(),
+                    )
+                    hours_until_slot = (slot_dt - timezone.now()).total_seconds() / 3600.0
+                except ValueError:
+                    hours_until_slot = 2.0
+
+            if hours_until_slot >= 1.0:
+                refund_amount = round(float(appointment.consultation_fee) * 0.50, 2)
+                refund_status_str = '50%_patient_cancellation_refund'
+            else:
+                refund_amount = 0.00
+                refund_status_str = '0%_within_1_hour'
 
         appointment.status = Appointment.Status.CANCELLED
         appointment.refund_amount = refund_amount
@@ -603,9 +620,26 @@ class MutualRatingView(APIView):
     def get(self, request, pk):
         try:
             appointment = Appointment.objects.get(pk=pk)
+        except Appointment.DoesNotExist:
+            return Response({'rating': None})
+
+        if (
+            request.user != appointment.patient
+            and request.user != appointment.doctor
+            and request.user.role != User.Role.ADMIN
+        ):
+            return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
+
+        try:
             rating = MutualRating.objects.get(appointment=appointment)
-            return Response(MutualRatingSerializer(rating).data)
-        except (Appointment.DoesNotExist, MutualRating.DoesNotExist):
+            data = MutualRatingSerializer(rating).data
+            if request.user == appointment.patient:
+                data.pop('doctor_internal_notes', None)
+                data.pop('doctor_cooperation_score', None)
+                data.pop('doctor_punctuality_score', None)
+                data.pop('doctor_record_completeness', None)
+            return Response(data)
+        except MutualRating.DoesNotExist:
             return Response({'rating': None})
 
 
