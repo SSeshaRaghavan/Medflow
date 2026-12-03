@@ -47,6 +47,16 @@ export function AuthProvider({ children }) {
       if (refresh) await authApi.logout(refresh);
     } catch {}
     localStorage.clear();
+    sessionStorage.clear();
+    if ('caches' in window) {
+      try {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key)));
+      } catch {}
+    }
+    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_CACHES' });
+    }
     setUser(null);
     toast.success('Logged out successfully.');
   }, []);

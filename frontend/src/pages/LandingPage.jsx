@@ -113,7 +113,7 @@ export default function LandingPage() {
               <span className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
                 MED<span className="text-blue-600 dark:text-blue-400">FLOW</span>
               </span>
-              <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
                 Non-Critical Care Engine
               </span>
             </div>
@@ -189,6 +189,7 @@ export default function LandingPage() {
         )}
       </header>
 
+      <main>
       <section className="relative overflow-hidden pt-12 pb-20 lg:pt-20 lg:pb-32">
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-gradient-to-tr from-blue-500/20 to-indigo-500/20 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute top-10 right-10 w-72 h-72 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -405,8 +406,8 @@ export default function LandingPage() {
                     {rev.avatar}
                   </div>
                   <div>
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">{rev.name}</h4>
-                    <p className="text-xs text-slate-400 dark:text-slate-500">{rev.role}</p>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">{rev.name}</h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">{rev.role}</p>
                   </div>
                 </div>
               </div>
@@ -439,6 +440,7 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
+      </main>
 
       <footer className="bg-white dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 py-12 transition-colors">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -458,11 +460,11 @@ export default function LandingPage() {
 
             <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
               <span className="flex items-center gap-1">
-                <ShieldCheck size={14} className="text-emerald-500" /> HIPAA Compliant
+                <ShieldCheck size={14} className="text-emerald-500" /> Role-Gated Access
               </span>
               <span>•</span>
               <span className="flex items-center gap-1">
-                <Lock size={14} className="text-blue-500" /> 256-Bit SSL
+                <Lock size={14} className="text-blue-500" /> HTTPS In Transit
               </span>
             </div>
           </div>

@@ -3,6 +3,7 @@ import { Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './contexts/AuthContext';
 import { ProtectedRoute, PublicRoute } from './components/ProtectedRoute';
 import OfflineBanner from './components/OfflineBanner';
+import ErrorBoundary from './components/ErrorBoundary';
 import { Loader2 } from 'lucide-react';
 
 const LandingPage = lazy(() => import('./pages/LandingPage'));
@@ -28,9 +29,10 @@ function PageFallback() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <OfflineBanner />
-      <Suspense fallback={<PageFallback />}>
+    <ErrorBoundary>
+      <AuthProvider>
+        <OfflineBanner />
+        <Suspense fallback={<PageFallback />}>
         <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
@@ -75,7 +77,8 @@ export default function App() {
           <Route path="/403" element={<UnauthorizedPage />} />
           <Route path="*" element={<UnauthorizedPage isNotFound={true} />} />
         </Routes>
-      </Suspense>
-    </AuthProvider>
+        </Suspense>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

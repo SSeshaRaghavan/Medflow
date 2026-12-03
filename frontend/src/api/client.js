@@ -1,7 +1,10 @@
 import axios from 'axios';
 
+export const API_BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '');
+
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: API_BASE_URL,
+  timeout: 15000,
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -28,7 +31,7 @@ api.interceptors.response.use(
         if (!refresh || refresh === 'undefined' || refresh === 'null') {
           throw new Error('No valid refresh token');
         }
-        const { data } = await axios.post('/api/auth/token/refresh/', { refresh });
+        const { data } = await axios.post(`${API_BASE_URL}/auth/token/refresh/`, { refresh }, { timeout: 10000 });
         localStorage.setItem('access_token', data.access);
         if (original.headers.set) {
           original.headers.set('Authorization', `Bearer ${data.access}`);

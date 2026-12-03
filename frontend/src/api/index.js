@@ -1,4 +1,4 @@
-import api from './client';
+import api, { API_BASE_URL } from './client';
 
 export const authApi = {
   login: (email, password) => api.post('/auth/login/', { email, password }),
@@ -63,7 +63,7 @@ export const prescriptionApi = {
   create: (data) => api.post('/prescriptions/', data),
   update: (id, data) => api.patch(`/prescriptions/${id}/`, data),
   finalize: (id) => api.post(`/prescriptions/${id}/finalize/`),
-  downloadPDFUrl: (id) => `/api/prescriptions/${id}/pdf/`,
+  downloadPDFUrl: (id) => `${API_BASE_URL}/prescriptions/${id}/pdf/`,
   downloadPDF: async (id) => {
     const response = await api.get(`/prescriptions/${id}/pdf/`, {
       responseType: 'blob',
