@@ -2,7 +2,7 @@ import os
 from rest_framework import generics, status, permissions
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from django.http import FileResponse, Http404
+from django.http import HttpResponse, Http404
 from django.utils import timezone
 from django.db import transaction
 from django.conf import settings
@@ -159,20 +159,18 @@ class PrescriptionDownloadPDFView(APIView):
         file_ready = False
         if prescription.pdf_file and prescription.pdf_file.name:
             try:
-                file_ready = os.path.exists(prescription.pdf_file.path)
-            except (ValueError, FileNotFoundError):
+                file_ready = prescription.pdf_file.storage.exists(prescription.pdf_file.name)
+            except Exception:
                 file_ready = False
 
         if not file_ready:
             generate_prescription_pdf(prescription)
             prescription.refresh_from_db()
 
-        response = FileResponse(
-            open(prescription.pdf_file.path, 'rb'),
-            content_type='application/pdf',
-            as_attachment=True,
-            filename=f'Medflow_Rx_{str(prescription.id)[:8]}.pdf',
-        )
+        with prescription.pdf_file.open('rb') as pdf_handle:
+            pdf_bytes = pdf_handle.read()
+
+        response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="Medflow_Rx_{str(prescription.id)[:8]}.pdf"'
         return response
 

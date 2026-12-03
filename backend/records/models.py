@@ -34,6 +34,7 @@ class HealthVaultItem(models.Model):
     title = models.CharField(max_length=200)
     category = models.CharField(max_length=50, default='lab_report')
     file_url = models.CharField(max_length=500, blank=True)
+    uploaded_file = models.FileField(upload_to='vault/', null=True, blank=True)
     file_size = models.CharField(max_length=50, blank=True, default='1.2 MB')
     is_encrypted = models.BooleanField(default=True)
     shared_with_doctor_until = models.DateTimeField(null=True, blank=True)

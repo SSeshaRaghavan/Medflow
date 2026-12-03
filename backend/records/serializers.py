@@ -9,7 +9,7 @@ class HealthVaultItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = HealthVaultItem
         fields = [
-            'id', 'patient', 'title', 'category', 'file_url',
+            'id', 'patient', 'title', 'category', 'file_url', 'uploaded_file',
             'file_size', 'is_encrypted', 'shared_with_doctor_until', 'created_at',
         ]
         read_only_fields = ['id', 'patient', 'created_at']

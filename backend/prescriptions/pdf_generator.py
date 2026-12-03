@@ -1,7 +1,6 @@
-import os
 import hashlib
 from io import BytesIO
-from django.conf import settings
+from django.core.files.base import ContentFile
 from django.utils import timezone
 from reportlab.lib.pagesizes import letter
 from reportlab.lib import colors
@@ -13,14 +12,11 @@ from reportlab.lib.units import inch
 
 
 def generate_prescription_pdf(prescription):
-    media_dir = os.path.join(settings.MEDIA_ROOT, 'prescriptions', 'pdfs')
-    os.makedirs(media_dir, exist_ok=True)
-
     filename = f'prescription_{prescription.id}.pdf'
-    filepath = os.path.join(media_dir, filename)
+    buffer = BytesIO()
 
     doc = SimpleDocTemplate(
-        filepath,
+        buffer,
         pagesize=letter,
         rightMargin=36,
         leftMargin=36,
@@ -227,8 +223,13 @@ def generate_prescription_pdf(prescription):
     story.append(footer_table)
 
     doc.build(story)
-    relative_path = os.path.join('prescriptions', 'pdfs', filename).replace('\\', '/')
-    prescription.pdf_file.name = relative_path
-    prescription.save(update_fields=['pdf_file'])
-    return relative_path
+    pdf_bytes = buffer.getvalue()
+    buffer.close()
+    if prescription.pdf_file:
+        try:
+            prescription.pdf_file.delete(save=False)
+        except OSError:
+            pass
+    prescription.pdf_file.save(filename, ContentFile(pdf_bytes), save=True)
+    return prescription.pdf_file.name
 
