@@ -45,6 +45,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     class Meta:
         db_table = 'users'
         ordering = ['-date_joined']
+        indexes = [
+            models.Index(fields=['role', 'is_active'], name='user_role_active_idx'),
+        ]
 
     def get_full_name(self):
         return f'{self.first_name} {self.last_name}'
@@ -82,6 +85,14 @@ class DoctorProfile(models.Model):
 
     class Meta:
         db_table = 'doctor_profiles'
+        indexes = [
+            models.Index(fields=['specialty'], name='doc_specialty_idx'),
+            models.Index(fields=['availability_status'], name='doc_avail_status_idx'),
+            models.Index(
+                fields=['is_verified', 'is_accepting_patients', 'is_vacation_mode'],
+                name='doc_match_flags_idx',
+            ),
+        ]
 
     def __str__(self):
         return f'Dr. {self.user.get_full_name()} — {self.specialty}'

@@ -97,7 +97,8 @@ class Phase8FeaturesTestCase(TestCase):
 
         get_res = self.client.get(f'/api/appointments/{appt.id}/chat/')
         self.assertEqual(get_res.status_code, 200)
-        all_msgs = get_res.json()
+        payload = get_res.json()
+        all_msgs = payload.get('results', payload)
         self.assertEqual(len(all_msgs), 2)
         self.assertEqual(all_msgs[0]['sender_role'], 'patient')
         self.assertEqual(all_msgs[1]['sender_role'], 'doctor')

@@ -6,6 +6,8 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
 from django.db import transaction
+from django.db.models import Count, Q
+from django.core.cache import cache
 from django.utils import timezone
 from .models import User, DoctorProfile, PatientProfile
 from appointments.models import Appointment
@@ -192,37 +194,24 @@ class DoctorWorkspaceStatsView(APIView):
         doc_user = request.user
         profile = getattr(doc_user, 'doctor_profile', None)
 
-        waiting_count = Appointment.objects.filter(
+        counts = Appointment.objects.filter(
             doctor=doc_user,
             scheduled_date=today,
-            status=Appointment.Status.WAITING,
-        ).count()
-
-        in_consultation_count = Appointment.objects.filter(
-            doctor=doc_user,
-            scheduled_date=today,
-            status=Appointment.Status.IN_CONSULTATION,
-        ).count()
-
-        completed_count = Appointment.objects.filter(
-            doctor=doc_user,
-            scheduled_date=today,
-            status=Appointment.Status.COMPLETED,
-        ).count()
-
-        total_today = Appointment.objects.filter(
-            doctor=doc_user,
-            scheduled_date=today,
-        ).count()
+        ).aggregate(
+            waiting_count=Count('id', filter=Q(status=Appointment.Status.WAITING)),
+            in_consultation_count=Count('id', filter=Q(status=Appointment.Status.IN_CONSULTATION)),
+            completed_count=Count('id', filter=Q(status=Appointment.Status.COMPLETED)),
+            total_today=Count('id'),
+        )
 
         return Response({
             'availability_status': profile.availability_status if profile else 'offline',
             'is_verified': profile.is_verified if profile else False,
             'is_accepting_patients': profile.is_accepting_patients if profile else False,
-            'waiting_count': waiting_count,
-            'in_consultation_count': in_consultation_count,
-            'completed_count': completed_count,
-            'total_today': total_today,
+            'waiting_count': counts['waiting_count'] or 0,
+            'in_consultation_count': counts['in_consultation_count'] or 0,
+            'completed_count': counts['completed_count'] or 0,
+            'total_today': counts['total_today'] or 0,
             'avg_consultation_minutes': profile.avg_consultation_minutes if profile else 15,
             'max_queue_size': profile.max_queue_size if profile else 20,
         })
@@ -248,21 +237,31 @@ class AdminStatsView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
 
     def get(self, request):
-        total_users = User.objects.count()
-        total_patients = User.objects.filter(role=User.Role.PATIENT).count()
-        total_doctors = User.objects.filter(role=User.Role.DOCTOR).count()
-        pending_verifications = DoctorProfile.objects.filter(is_verified=False).count()
-        verified_doctors = DoctorProfile.objects.filter(is_verified=True).count()
+        cached = cache.get('medflow_admin_stats')
+        if cached is not None:
+            return Response(cached)
+
+        user_counts = User.objects.aggregate(
+            total_users=Count('id'),
+            total_patients=Count('id', filter=Q(role=User.Role.PATIENT)),
+            total_doctors=Count('id', filter=Q(role=User.Role.DOCTOR)),
+        )
+        doc_counts = DoctorProfile.objects.aggregate(
+            pending_verifications=Count('id', filter=Q(is_verified=False)),
+            verified_doctors=Count('id', filter=Q(is_verified=True)),
+        )
         total_appointments = Appointment.objects.count()
 
-        return Response({
-            'total_users': total_users,
-            'total_patients': total_patients,
-            'total_doctors': total_doctors,
-            'pending_verifications': pending_verifications,
-            'verified_doctors': verified_doctors,
+        data = {
+            'total_users': user_counts['total_users'] or 0,
+            'total_patients': user_counts['total_patients'] or 0,
+            'total_doctors': user_counts['total_doctors'] or 0,
+            'pending_verifications': doc_counts['pending_verifications'] or 0,
+            'verified_doctors': doc_counts['verified_doctors'] or 0,
             'total_appointments': total_appointments,
-        })
+        }
+        cache.set('medflow_admin_stats', data, timeout=30)
+        return Response(data)
 
 
 class AdminUserListView(generics.ListAPIView):

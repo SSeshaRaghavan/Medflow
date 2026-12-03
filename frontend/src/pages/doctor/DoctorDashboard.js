@@ -102,7 +102,7 @@ export default function DoctorDashboard() {
         setInitialFormData(newFormState);
       }
       setStats(statsRes.data);
-      const queueList = queueRes.data || [];
+      const queueList = queueRes.data?.results || queueRes.data || [];
       setQueueAppointments(queueList);
 
       if (activeWorkspaceAppt) {

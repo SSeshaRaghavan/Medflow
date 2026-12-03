@@ -186,8 +186,9 @@ export default function PatientDashboard() {
         symptoms: matchSymptoms,
         location_preference: matchLocation,
       });
-      setRankedDoctors(data);
-      if (data.length === 0) {
+      const list = data?.results || data || [];
+      setRankedDoctors(list);
+      if (list.length === 0) {
         toast('No online practitioners found matching your criteria.', { icon: 'ℹ️' });
       }
     } catch {

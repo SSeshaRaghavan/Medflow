@@ -26,6 +26,10 @@ class Prescription(models.Model):
     class Meta:
         db_table = 'prescriptions'
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['patient', '-created_at'], name='rx_pat_created_idx'),
+            models.Index(fields=['doctor', '-created_at'], name='rx_doc_created_idx'),
+        ]
 
     def __str__(self):
         return f'Rx {self.id} — {self.patient.get_full_name()}'

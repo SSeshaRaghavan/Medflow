@@ -53,6 +53,9 @@ class Appointment(models.Model):
             models.Index(fields=['doctor', 'scheduled_date'], name='appt_doc_date_idx'),
             models.Index(fields=['patient', 'scheduled_date'], name='appt_pat_date_idx'),
             models.Index(fields=['status'], name='appt_status_idx'),
+            models.Index(fields=['payment_status'], name='appt_payment_status_idx'),
+            models.Index(fields=['created_at'], name='appt_created_at_idx'),
+            models.Index(fields=['doctor', 'scheduled_date', 'status'], name='appt_doc_date_status_idx'),
         ]
 
     def __str__(self):
@@ -70,6 +73,9 @@ class ConsultationMessage(models.Model):
     class Meta:
         db_table = 'consultation_messages'
         ordering = ['created_at']
+        indexes = [
+            models.Index(fields=['appointment', 'created_at'], name='chat_appt_created_idx'),
+        ]
 
     def __str__(self):
         return f'{self.sender.get_full_name()} ({self.created_at})'

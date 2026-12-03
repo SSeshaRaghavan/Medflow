@@ -2,8 +2,10 @@ import uuid
 from rest_framework import generics, status, permissions
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from rest_framework.pagination import PageNumberPagination
+from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Count, Sum
 from django.utils import timezone
 from accounts.models import User, DoctorProfile
 from accounts.permissions import IsPatient, IsDoctor
@@ -32,8 +34,13 @@ class MatchDoctorsView(APIView):
             symptoms=serializer.validated_data.get('symptoms'),
             location=serializer.validated_data.get('location_preference'),
         )
+        paginator = PageNumberPagination()
+        page = paginator.paginate_queryset(results, request, view=self)
+        if page is not None:
+            output_serializer = RankedDoctorSerializer(page, many=True)
+            return paginator.get_paginated_response(output_serializer.data)
         output_serializer = RankedDoctorSerializer(results, many=True)
-        return Response(output_serializer.data, status=status.HTTP_200_OK)
+        return Response({'results': output_serializer.data}, status=status.HTTP_200_OK)
 
 
 class BookAppointmentView(APIView):
@@ -206,7 +213,11 @@ class DoctorQueueListView(APIView):
             scheduled_date=target_date,
         ).select_related('patient', 'patient__patient_profile').order_by('queue_number')
 
-        return Response(AppointmentSerializer(appointments, many=True).data)
+        paginator = PageNumberPagination()
+        page = paginator.paginate_queryset(appointments, request, view=self)
+        if page is not None:
+            return paginator.get_paginated_response(AppointmentSerializer(page, many=True).data)
+        return Response({'results': AppointmentSerializer(appointments, many=True).data})
 
 
 class CallNextPatientView(APIView):
@@ -374,7 +385,11 @@ class WorkloadAnalyticsView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
+        cached = cache.get('medflow_workload_analytics')
+        if cached is not None:
+            return Response(cached)
         analytics_data = get_workload_analytics()
+        cache.set('medflow_workload_analytics', analytics_data, timeout=30)
         return Response(analytics_data)
 
 
@@ -425,7 +440,11 @@ class ConsultationChatView(APIView):
             return Response({'error': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
 
         messages = appointment.chat_messages.select_related('sender').order_by('created_at')
-        return Response(ConsultationMessageSerializer(messages, many=True).data)
+        paginator = PageNumberPagination()
+        page = paginator.paginate_queryset(messages, request, view=self)
+        if page is not None:
+            return paginator.get_paginated_response(ConsultationMessageSerializer(page, many=True).data)
+        return Response({'results': ConsultationMessageSerializer(messages, many=True).data})
 
     def post(self, request, pk):
         try:
@@ -597,36 +616,56 @@ class AdminRevenueAnalyticsView(APIView):
             return Response({'error': 'Only system administrators can access revenue metrics.'}, status=status.HTTP_403_FORBIDDEN)
 
         paid_appointments = Appointment.objects.filter(payment_status='paid')
-        total_platform_fees = sum([float(a.platform_fee) for a in paid_appointments])
-        total_commissions = sum([float(a.doctor_commission) for a in paid_appointments])
-        total_gross_volume = sum([float(a.consultation_fee) + float(a.platform_fee) for a in paid_appointments])
+        totals = paid_appointments.aggregate(
+            total_count=Count('id'),
+            total_platform_fees=Sum('platform_fee'),
+            total_commissions=Sum('doctor_commission'),
+            total_consult_fees=Sum('consultation_fee'),
+        )
+        total_count = totals['total_count'] or 0
+        total_platform_fees = float(totals['total_platform_fees'] or 0)
+        total_commissions = float(totals['total_commissions'] or 0)
+        total_consult_fees = float(totals['total_consult_fees'] or 0)
+        total_gross_volume = total_consult_fees + total_platform_fees
         net_platform_revenue = total_platform_fees + total_commissions
-        doctor_net_payouts = sum([float(a.consultation_fee) - float(a.doctor_commission) for a in paid_appointments])
+        doctor_net_payouts = total_consult_fees - total_commissions
 
-        return Response({
+        tx_qs = paid_appointments.select_related('patient', 'doctor').order_by('-scheduled_date', '-created_at')
+        paginator = PageNumberPagination()
+        page = paginator.paginate_queryset(tx_qs, request, view=self)
+        tx_items = page if page is not None else tx_qs[:20]
+
+        serialized_tx = [
+            {
+                'id': str(a.id),
+                'patient': a.patient.get_full_name(),
+                'doctor': a.doctor.get_full_name(),
+                'consultation_fee': float(a.consultation_fee),
+                'platform_fee': float(a.platform_fee),
+                'doctor_commission': float(a.doctor_commission),
+                'doctor_net': float(a.consultation_fee) - float(a.doctor_commission),
+                'scheduled_date': str(a.scheduled_date),
+                'status': a.status,
+            }
+            for a in tx_items
+        ]
+
+        payload = {
             'currency': 'INR (₹)',
-            'total_appointments_processed': paid_appointments.count(),
+            'total_appointments_processed': total_count,
             'platform_fee_unit': 15.00,
             'total_platform_fees': total_platform_fees,
             'total_commissions': total_commissions,
             'net_platform_revenue': net_platform_revenue,
             'total_gross_volume': total_gross_volume,
             'doctor_net_payouts': doctor_net_payouts,
-            'recent_transactions': [
-                {
-                    'id': str(a.id),
-                    'patient': a.patient.get_full_name(),
-                    'doctor': a.doctor.get_full_name(),
-                    'consultation_fee': float(a.consultation_fee),
-                    'platform_fee': float(a.platform_fee),
-                    'doctor_commission': float(a.doctor_commission),
-                    'doctor_net': float(a.consultation_fee) - float(a.doctor_commission),
-                    'scheduled_date': str(a.scheduled_date),
-                    'status': a.status,
-                }
-                for a in paid_appointments.select_related('patient', 'doctor')[:20]
-            ]
-        })
+            'recent_transactions': serialized_tx,
+        }
+        if page is not None:
+            paginated = paginator.get_paginated_response(serialized_tx)
+            paginated.data.update(payload)
+            return paginated
+        return Response(payload)
 
 
 class DoctorSwitchRequestView(APIView):

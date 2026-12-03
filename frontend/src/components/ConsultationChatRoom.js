@@ -43,7 +43,7 @@ export default function ConsultationChatRoom({ appointment, onClose, onOpenPresc
     try {
       if (!quiet) setLoading(true);
       const { data } = await appointmentApi.getChatMessages(appointment.id);
-      setMessages(data || []);
+      setMessages(data?.results || data || []);
     } catch {
       if (!quiet) toast.error('Unable to synchronize consultation messages.');
     } finally {

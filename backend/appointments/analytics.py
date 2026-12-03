@@ -1,39 +1,65 @@
-from django.db.models import Count, Avg, Q, F
+from collections import defaultdict
+from django.db.models import Count, Q
 from django.utils import timezone
-from datetime import timedelta
 from accounts.models import User, DoctorProfile
 from .models import Appointment
 
 
 def get_workload_analytics():
     today = timezone.localdate()
-    seven_days_ago = today - timedelta(days=7)
 
-    doctors = User.objects.filter(role=User.Role.DOCTOR, is_active=True).select_related('doctor_profile')
+    doctors = list(
+        User.objects.filter(role=User.Role.DOCTOR, is_active=True)
+        .select_related('doctor_profile')
+    )
+
+    today_stats_by_doc = {
+        row['doctor_id']: row
+        for row in Appointment.objects.filter(scheduled_date=today)
+        .values('doctor_id')
+        .annotate(
+            today_total=Count('id'),
+            today_completed=Count('id', filter=Q(status=Appointment.Status.COMPLETED)),
+            today_waiting=Count('id', filter=Q(status=Appointment.Status.WAITING)),
+            today_in_consult=Count('id', filter=Q(status=Appointment.Status.IN_CONSULTATION)),
+            today_cancelled=Count('id', filter=Q(status=Appointment.Status.CANCELLED)),
+        )
+    }
+
+    durations_by_doc = defaultdict(list)
+    completed_rows = Appointment.objects.filter(
+        scheduled_date=today,
+        status=Appointment.Status.COMPLETED,
+        consultation_started_at__isnull=False,
+        consultation_ended_at__isnull=False,
+    ).values_list('doctor_id', 'consultation_started_at', 'consultation_ended_at')
+
+    for doc_id, started_at, ended_at in completed_rows:
+        diff = (ended_at - started_at).total_seconds() / 60.0
+        if 1 <= diff <= 180:
+            durations_by_doc[doc_id].append(diff)
+
     doctor_workloads = []
-
     for doc in doctors:
-        prof = doc.doctor_profile
-        today_appts = Appointment.objects.filter(doctor=doc, scheduled_date=today)
-        all_appts = Appointment.objects.filter(doctor=doc, scheduled_date__gte=seven_days_ago)
+        prof = getattr(doc, 'doctor_profile', None)
+        if not prof:
+            continue
+        row = today_stats_by_doc.get(doc.id, {})
+        today_total = row.get('today_total', 0)
+        today_completed = row.get('today_completed', 0)
+        today_waiting = row.get('today_waiting', 0)
+        today_in_consult = row.get('today_in_consult', 0)
+        today_cancelled = row.get('today_cancelled', 0)
 
-        today_total = today_appts.count()
-        today_completed = today_appts.filter(status=Appointment.Status.COMPLETED).count()
-        today_waiting = today_appts.filter(status=Appointment.Status.WAITING).count()
-        today_in_consult = today_appts.filter(status=Appointment.Status.IN_CONSULTATION).count()
-        today_cancelled = today_appts.filter(status=Appointment.Status.CANCELLED).count()
-
-        completed_durations = []
-        for appt in today_appts.filter(status=Appointment.Status.COMPLETED, consultation_started_at__isnull=False, consultation_ended_at__isnull=False):
-            diff = (appt.consultation_ended_at - appt.consultation_started_at).total_seconds() / 60.0
-            if 1 <= diff <= 180:
-                completed_durations.append(diff)
-
-        avg_duration = round(sum(completed_durations) / len(completed_durations), 1) if completed_durations else prof.avg_consultation_minutes
+        completed_durations = durations_by_doc.get(doc.id, [])
+        avg_duration = (
+            round(sum(completed_durations) / len(completed_durations), 1)
+            if completed_durations
+            else prof.avg_consultation_minutes
+        )
 
         active_count = today_waiting + today_in_consult
         utilization_rate = round((active_count / max(prof.max_queue_size, 1)) * 100.0, 1)
-
         predictive_wait_time = int(active_count * avg_duration)
 
         doctor_workloads.append({
@@ -53,18 +79,29 @@ def get_workload_analytics():
             'is_accepting_patients': prof.is_accepting_patients,
         })
 
+    spec_appt_map = {
+        row['doctor__doctor_profile__specialty']: row['appt_count']
+        for row in Appointment.objects.values('doctor__doctor_profile__specialty').annotate(
+            appt_count=Count('id')
+        )
+    }
+
     specialty_distribution = {}
     for item in DoctorProfile.objects.values('specialty').annotate(doctor_count=Count('id')):
         spec = item['specialty']
-        appt_count = Appointment.objects.filter(doctor__doctor_profile__specialty=spec).count()
         specialty_distribution[spec] = {
             'doctor_count': item['doctor_count'],
-            'appointment_count': appt_count,
+            'appointment_count': spec_appt_map.get(spec, 0),
         }
 
-    total_platform_appts = Appointment.objects.count()
-    completed_platform_appts = Appointment.objects.filter(status=Appointment.Status.COMPLETED).count()
-    cancelled_platform_appts = Appointment.objects.filter(status=Appointment.Status.CANCELLED).count()
+    totals = Appointment.objects.aggregate(
+        total=Count('id'),
+        completed=Count('id', filter=Q(status=Appointment.Status.COMPLETED)),
+        cancelled=Count('id', filter=Q(status=Appointment.Status.CANCELLED)),
+    )
+    total_platform_appts = totals['total'] or 0
+    completed_platform_appts = totals['completed'] or 0
+    cancelled_platform_appts = totals['cancelled'] or 0
 
     completion_rate = round((completed_platform_appts / max(total_platform_appts, 1)) * 100.0, 1)
     cancellation_rate = round((cancelled_platform_appts / max(total_platform_appts, 1)) * 100.0, 1)
@@ -79,6 +116,5 @@ def get_workload_analytics():
             'completion_rate_percent': completion_rate,
             'cancellation_rate_percent': cancellation_rate,
             'active_doctors_count': len(doctor_workloads),
-        }
+        },
     }
-

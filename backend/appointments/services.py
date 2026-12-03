@@ -1,5 +1,5 @@
 from django.utils import timezone
-from django.db.models import Q
+from django.db.models import Count, Q
 from accounts.models import User, DoctorProfile
 from .models import Appointment
 
@@ -10,18 +10,17 @@ def calculate_doctor_wait_time(doctor_user, today=None):
     profile = getattr(doctor_user, 'doctor_profile', None)
     avg_minutes = profile.avg_consultation_minutes if profile else 15
 
-    waiting_count = Appointment.objects.filter(
+    counts = Appointment.objects.filter(
         doctor=doctor_user,
         scheduled_date=today,
-        status=Appointment.Status.WAITING,
-    ).count()
+        status__in=[Appointment.Status.WAITING, Appointment.Status.IN_CONSULTATION],
+    ).aggregate(
+        waiting_count=Count('id', filter=Q(status=Appointment.Status.WAITING)),
+        in_consult_count=Count('id', filter=Q(status=Appointment.Status.IN_CONSULTATION)),
+    )
 
-    in_consult_count = Appointment.objects.filter(
-        doctor=doctor_user,
-        scheduled_date=today,
-        status=Appointment.Status.IN_CONSULTATION,
-    ).count()
-
+    waiting_count = counts['waiting_count'] or 0
+    in_consult_count = counts['in_consult_count'] or 0
     total_ahead = waiting_count + in_consult_count
     return total_ahead * avg_minutes, waiting_count, in_consult_count
 
@@ -29,12 +28,27 @@ def calculate_doctor_wait_time(doctor_user, today=None):
 def match_and_rank_doctors(specialty=None, symptoms=None, location=None):
     today = timezone.localdate()
 
-    eligible_doctors = User.objects.filter(
-        role=User.Role.DOCTOR,
-        is_active=True,
-        doctor_profile__is_verified=True,
-        doctor_profile__is_accepting_patients=True,
-    ).select_related('doctor_profile')
+    eligible_doctors = list(
+        User.objects.filter(
+            role=User.Role.DOCTOR,
+            is_active=True,
+            doctor_profile__is_verified=True,
+            doctor_profile__is_accepting_patients=True,
+        ).select_related('doctor_profile')
+    )
+
+    queue_counts = {
+        row['doctor_id']: (row['waiting_count'], row['in_consult_count'])
+        for row in Appointment.objects.filter(
+            scheduled_date=today,
+            status__in=[Appointment.Status.WAITING, Appointment.Status.IN_CONSULTATION],
+        )
+        .values('doctor_id')
+        .annotate(
+            waiting_count=Count('id', filter=Q(status=Appointment.Status.WAITING)),
+            in_consult_count=Count('id', filter=Q(status=Appointment.Status.IN_CONSULTATION)),
+        )
+    }
 
     ranked_results = []
     spec_query = (specialty or '').strip().lower()
@@ -43,9 +57,11 @@ def match_and_rank_doctors(specialty=None, symptoms=None, location=None):
 
     for doc in eligible_doctors:
         prof = doc.doctor_profile
-        wait_time, waiting_count, in_consult_count = calculate_doctor_wait_time(doc, today)
-
+        waiting_count, in_consult_count = queue_counts.get(doc.id, (0, 0))
+        avg_minutes = prof.avg_consultation_minutes if prof else 15
         total_active_queue = waiting_count + in_consult_count
+        wait_time = total_active_queue * avg_minutes
+
         if total_active_queue >= prof.max_queue_size:
             continue
 
@@ -107,4 +123,3 @@ def match_and_rank_doctors(specialty=None, symptoms=None, location=None):
 
     ranked_results.sort(key=lambda x: x['match_score'], reverse=True)
     return ranked_results
-

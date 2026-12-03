@@ -20,6 +20,9 @@ class MedicalRecord(models.Model):
     class Meta:
         db_table = 'medical_records'
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['patient', '-created_at'], name='medrec_pat_created_idx'),
+        ]
 
     def __str__(self):
         return f'Record {self.id} — {self.patient.get_full_name()}'
@@ -39,6 +42,9 @@ class HealthVaultItem(models.Model):
     class Meta:
         db_table = 'health_vault_items'
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['patient', 'shared_with_doctor_until'], name='vault_pat_shared_idx'),
+        ]
 
     def __str__(self):
         return f'{self.title} ({self.patient.get_full_name()})'
