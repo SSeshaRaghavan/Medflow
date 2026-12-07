@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import { authApi } from '../../api';
 import { Heart, Eye, EyeOff, Loader2, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import ThemeToggle from '../../components/ThemeToggle';
+import BackButton from '../../components/BackButton';
 import SocialAuthButtons from '../../components/SocialAuthButtons';
 
 const schema = yup.object({
@@ -98,6 +99,9 @@ export default function PatientRegisterPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 transition-colors relative overflow-hidden">
+      <div className="absolute top-4 left-4 z-30">
+        <BackButton />
+      </div>
       <div className="absolute top-4 right-4 z-30">
         <ThemeToggle />
       </div>

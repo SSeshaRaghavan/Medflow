@@ -12,6 +12,7 @@ const PatientRegisterPage = lazy(() => import('./pages/auth/PatientRegisterPage'
 const DoctorRegisterPage = lazy(() => import('./pages/auth/DoctorRegisterPage'));
 const PatientDashboard = lazy(() => import('./pages/patient/PatientDashboard'));
 const DoctorDashboard = lazy(() => import('./pages/doctor/DoctorDashboard'));
+const DoctorPatientDetailPage = lazy(() => import('./pages/doctor/DoctorPatientDetailPage'));
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
 const UnauthorizedPage = lazy(() => import('./pages/UnauthorizedPage'));
 const PaymentPage = lazy(() => import('./pages/patient/PaymentPage'));
@@ -53,6 +54,14 @@ export default function App() {
             element={
               <ProtectedRoute roles={['patient']}>
                 <PatientDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/doctor/patients/:patientId"
+            element={
+              <ProtectedRoute roles={['doctor']}>
+                <DoctorPatientDetailPage />
               </ProtectedRoute>
             }
           />

@@ -18,6 +18,7 @@ import toast from 'react-hot-toast';
 import { paymentApi, doctorApi } from '../../api';
 import { useAuth } from '../../contexts/AuthContext';
 import ThemeToggle from '../../components/ThemeToggle';
+import BackButton from '../../components/BackButton';
 
 function loadRazorpayCheckoutScript() {
   return new Promise((resolve) => {
@@ -161,9 +162,7 @@ export default function PaymentPage() {
         )}
 
         <div className="flex items-center justify-between">
-          <Link to="/patient" className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors">
-            <ArrowLeft size={16} /> Return to Dashboard
-          </Link>
+          <BackButton label="Return to Dashboard" />
           <div className="flex items-center gap-3">
             <ThemeToggle />
             <div className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400">

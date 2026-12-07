@@ -1,7 +1,7 @@
 from rest_framework import generics, status, permissions
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from .models import Notification
+from .models import Notification, PushSubscription
 from .serializers import NotificationSerializer
 
 
@@ -48,4 +48,41 @@ class NotificationMarkAllReadView(APIView):
     def patch(self, request):
         updated_count = Notification.objects.filter(recipient=request.user, is_read=False).update(is_read=True)
         return Response({'marked_read_count': updated_count})
+
+    def post(self, request):
+        return self.patch(request)
+
+
+class NotificationUnreadCountView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        count = Notification.objects.filter(recipient=request.user, is_read=False).count()
+        return Response({'unread_count': count})
+
+
+class PushSubscribeView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        endpoint = (request.data.get('endpoint') or '').strip()
+        keys = request.data.get('keys') or {}
+        p256dh = (request.data.get('p256dh_key') or keys.get('p256dh') or '').strip()
+        auth = (request.data.get('auth_key') or keys.get('auth') or '').strip()
+
+        if not endpoint or not p256dh or not auth:
+            return Response(
+                {'error': 'endpoint, p256dh_key, and auth_key are required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        sub, _ = PushSubscription.objects.update_or_create(
+            endpoint=endpoint,
+            defaults={
+                'user': request.user,
+                'p256dh_key': p256dh,
+                'auth_key': auth,
+            },
+        )
+        return Response({'id': str(sub.id), 'subscribed': True}, status=status.HTTP_201_CREATED)
 

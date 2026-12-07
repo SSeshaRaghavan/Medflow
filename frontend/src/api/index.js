@@ -96,8 +96,22 @@ export const recordsApi = {
 
 export const notificationApi = {
   list: () => api.get('/notifications/'),
+  unreadCount: () => api.get('/notifications/unread-count/'),
   markRead: (id) => api.patch(`/notifications/${id}/read/`),
-  markAllRead: () => api.patch('/notifications/mark-all-read/'),
+  markAllRead: () => api.post('/notifications/read-all/'),
+  subscribePush: (sub) => api.post('/push/subscribe/', sub),
+};
+
+export const doctorPatientsApi = {
+  list: (params) => api.get('/doctor/patients/', { params }),
+  detail: (patientId) => api.get(`/doctor/patients/${patientId}/`),
+  visits: (patientId) => api.get(`/doctor/patients/${patientId}/visits/`),
+  addBloodWork: (patientId, formData) =>
+    api.post(`/patients/${patientId}/blood-work/`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+  addVisitPrescription: (visitId, payload) => api.post(`/visits/${visitId}/prescriptions/`, payload),
+  completeVisit: (visitId, notes) => api.patch(`/visits/${visitId}/complete/`, { notes }),
 };
 
 export const analyticsApi = {

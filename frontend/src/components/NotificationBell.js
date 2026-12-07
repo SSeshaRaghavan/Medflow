@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { notificationApi } from '../api';
 import { Bell, CheckCheck, Clock, ShieldAlert, Sparkles, FileText, Stethoscope } from 'lucide-react';
 
 export default function NotificationBell() {
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -19,7 +21,7 @@ export default function NotificationBell() {
 
   useEffect(() => {
     fetchNotifications();
-    const timer = setInterval(fetchNotifications, 6000);
+    const timer = setInterval(fetchNotifications, 20000);
     return () => clearInterval(timer);
   }, []);
 
@@ -85,10 +87,10 @@ export default function NotificationBell() {
       </button>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-gray-200 z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-          <div className="p-3.5 px-4 bg-gray-50 border-b border-gray-100 flex items-center justify-between">
+        <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 z-50 overflow-hidden">
+          <div className="p-3.5 px-4 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-xs text-gray-900 uppercase tracking-wider">Notifications</span>
+              <span className="font-bold text-xs text-slate-900 dark:text-white uppercase tracking-wider">Notifications</span>
               {unreadCount > 0 && (
                 <span className="badge-blue text-[10px] py-0 px-1.5">{unreadCount} new</span>
               )}
@@ -96,42 +98,49 @@ export default function NotificationBell() {
 
             {unreadCount > 0 && (
               <button
+                type="button"
                 onClick={handleMarkAllAsRead}
-                className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 flex items-center gap-1"
+                className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
               >
                 <CheckCheck size={13} /> Mark all read
               </button>
             )}
           </div>
 
-          <div className="max-h-80 overflow-y-auto divide-y divide-gray-100">
+          <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
             {notifications.length === 0 ? (
-              <div className="py-8 text-center text-xs text-gray-400">
+              <div className="py-8 text-center text-xs text-slate-400 dark:text-slate-500">
                 No notifications right now.
               </div>
             ) : (
               notifications.map((n) => (
                 <div
                   key={n.id}
-                  onClick={() => !n.is_read && handleMarkAsRead(n.id)}
+                  onClick={async () => {
+                    if (!n.is_read) await handleMarkAsRead(n.id);
+                    setOpen(false);
+                    if (n.link) navigate(n.link);
+                  }}
                   className={`p-3.5 text-xs transition-colors cursor-pointer flex gap-3 ${
-                    n.is_read ? 'bg-white hover:bg-gray-50' : 'bg-blue-50/50 hover:bg-blue-50'
+                    n.is_read
+                      ? 'bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                      : 'bg-blue-50/60 dark:bg-blue-950/30 hover:bg-blue-50 dark:hover:bg-blue-950/50'
                   }`}
                 >
-                  <div className="mt-0.5 w-6 h-6 rounded-lg bg-white shadow-xs border border-gray-200 flex items-center justify-center shrink-0">
+                  <div className="mt-0.5 w-6 h-6 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shrink-0">
                     {getIcon(n.notification_type)}
                   </div>
 
                   <div className="flex-1 space-y-0.5">
                     <div className="flex items-center justify-between">
-                      <p className={`font-semibold ${n.is_read ? 'text-gray-800' : 'text-blue-950 font-bold'}`}>
+                      <p className={`font-semibold ${n.is_read ? 'text-slate-800 dark:text-slate-200' : 'text-blue-950 dark:text-blue-200 font-bold'}`}>
                         {n.title}
                       </p>
-                      <span className="text-[10px] text-gray-400">
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500">
                         {new Date(n.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
                     </div>
-                    <p className="text-gray-600 text-[11px] leading-relaxed">{n.message}</p>
+                    <p className="text-slate-600 dark:text-slate-300 text-[11px] leading-relaxed">{n.message}</p>
                   </div>
                 </div>
               ))

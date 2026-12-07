@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import { doctorApi, appointmentApi } from '../../api';
+import { doctorApi, appointmentApi, doctorPatientsApi } from '../../api';
 import toast from 'react-hot-toast';
 import ActiveConsultationWorkspace from '../../components/ActiveConsultationWorkspace';
 import NotificationBell from '../../components/NotificationBell';
@@ -22,14 +23,22 @@ import {
   Palmtree,
   Calendar,
   RotateCcw,
-  Wallet
+  Wallet,
+  Search
 } from 'lucide-react';
 import ThemeToggle from '../../components/ThemeToggle';
 import ConsultationChatRoom from '../../components/ConsultationChatRoom';
 
 export default function DoctorDashboard() {
+  const navigate = useNavigate();
   const { logout, updateUser } = useAuth();
   const [activeTab, setActiveTab] = useState('overview');
+  const [myPatientsTab, setMyPatientsTab] = useState('upcoming');
+  const [myPatientsList, setMyPatientsList] = useState([]);
+  const [myPatientsSearch, setMyPatientsSearch] = useState('');
+  const [myPatientsDateFrom, setMyPatientsDateFrom] = useState('');
+  const [myPatientsDateTo, setMyPatientsDateTo] = useState('');
+  const [myPatientsLoading, setMyPatientsLoading] = useState(false);
   // stats is fetched but used for future earnings analytics; suppress lint with underscore prefix
   const [stats, setStats] = useState(null); // eslint-disable-line no-unused-vars
   const [queueAppointments, setQueueAppointments] = useState([]);
@@ -119,6 +128,29 @@ export default function DoctorDashboard() {
   useEffect(() => {
     loadDoctorData();
   }, [loadDoctorData]);
+
+  const loadMyPatients = useCallback(async () => {
+    try {
+      setMyPatientsLoading(true);
+      const { data } = await doctorPatientsApi.list({
+        status: myPatientsTab,
+        search: myPatientsSearch || undefined,
+        date_from: myPatientsDateFrom || undefined,
+        date_to: myPatientsDateTo || undefined,
+      });
+      setMyPatientsList(data?.results || data || []);
+    } catch {
+      toast.error('Failed to load patient list.');
+    } finally {
+      setMyPatientsLoading(false);
+    }
+  }, [myPatientsTab, myPatientsSearch, myPatientsDateFrom, myPatientsDateTo]);
+
+  useEffect(() => {
+    if (activeTab === 'patients') {
+      loadMyPatients();
+    }
+  }, [activeTab, loadMyPatients]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -346,6 +378,16 @@ export default function DoctorDashboard() {
                 {waitingQueue.length}
               </span>
             )}
+          </button>
+          <button
+            onClick={() => setActiveTab('patients')}
+            className={`py-3 font-medium border-b-2 transition-colors flex items-center gap-2 ${
+              activeTab === 'patients'
+                ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400 font-bold'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <Users size={16} /> My Patients
           </button>
           <button
             onClick={() => setActiveTab('schedule')}
@@ -604,6 +646,113 @@ export default function DoctorDashboard() {
                     </div>
                   )}
                 </div>
+              </div>
+            ) : activeTab === 'patients' ? (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-sm transition-colors">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-white">My Patients</h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Click any patient row to view full clinical details, prescriptions, and blood work.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setMyPatientsTab('upcoming')}
+                      className={`px-3 py-1.5 rounded-lg transition-all ${
+                        myPatientsTab === 'upcoming'
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Upcoming / Under Treatment
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMyPatientsTab('treated')}
+                      className={`px-3 py-1.5 rounded-lg transition-all ${
+                        myPatientsTab === 'treated'
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      Treated
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div className="sm:col-span-2 relative">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Search by patient name, email, or ID..."
+                      className="input pl-8 text-xs py-2"
+                      value={myPatientsSearch}
+                      onChange={(e) => setMyPatientsSearch(e.target.value)}
+                    />
+                  </div>
+                  <input
+                    type="date"
+                    aria-label="Filter from date"
+                    className="input text-xs py-2"
+                    value={myPatientsDateFrom}
+                    onChange={(e) => setMyPatientsDateFrom(e.target.value)}
+                  />
+                  <input
+                    type="date"
+                    aria-label="Filter to date"
+                    className="input text-xs py-2"
+                    value={myPatientsDateTo}
+                    onChange={(e) => setMyPatientsDateTo(e.target.value)}
+                  />
+                </div>
+
+                {myPatientsLoading ? (
+                  <div className="py-12 flex justify-center">
+                    <Loader2 className="animate-spin text-emerald-600" size={28} />
+                  </div>
+                ) : myPatientsList.length === 0 ? (
+                  <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">
+                    No {myPatientsTab} patients found matching your filters.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                          <th className="py-2.5 px-3">Patient</th>
+                          <th className="py-2.5 px-3">Age / Gender</th>
+                          <th className="py-2.5 px-3">Main Complaint</th>
+                          <th className="py-2.5 px-3">Visit Date</th>
+                          <th className="py-2.5 px-3 text-right">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {myPatientsList.map((p) => (
+                          <tr
+                            key={p.patient_id}
+                            onClick={() => navigate(`/doctor/patients/${p.patient_id}`)}
+                            className="hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition-colors"
+                          >
+                            <td className="py-3 px-3 font-bold text-slate-900 dark:text-white">{p.full_name}</td>
+                            <td className="py-3 px-3 text-slate-600 dark:text-slate-300">
+                              {p.age ? `${p.age} yrs` : 'N/A'} • {p.gender || 'N/A'}
+                            </td>
+                            <td className="py-3 px-3 text-slate-600 dark:text-slate-300 max-w-xs truncate">{p.main_complaint}</td>
+                            <td className="py-3 px-3 text-slate-500 dark:text-slate-400">{p.visit_date} {p.time_slot || ''}</td>
+                            <td className="py-3 px-3 text-right">
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 capitalize">
+                                {p.latest_status.replace('_', ' ')}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             ) : activeTab === 'schedule' ? (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6 shadow-sm transition-colors">

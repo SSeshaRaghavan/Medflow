@@ -72,3 +72,45 @@ class RecordAccessLog(models.Model):
         return f'{self.action} on {self.resource_type}:{self.resource_id}'
 
 
+class BloodWork(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    patient = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='blood_work_results',
+        limit_choices_to={'role': 'patient'},
+    )
+    doctor = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='ordered_blood_work',
+        limit_choices_to={'role': 'doctor'},
+    )
+    appointment = models.ForeignKey(
+        'appointments.Appointment',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='blood_work_results',
+    )
+    test_name = models.CharField(max_length=200)
+    value = models.CharField(max_length=100)
+    unit = models.CharField(max_length=50, blank=True)
+    reference_range = models.CharField(max_length=100, blank=True)
+    report_file = models.FileField(upload_to='blood_work/', null=True, blank=True)
+    tested_on = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'blood_work'
+        ordering = ['-tested_on', '-created_at']
+        indexes = [
+            models.Index(fields=['patient', '-tested_on'], name='blood_pat_tested_idx'),
+        ]
+
+    def __str__(self):
+        return f'{self.test_name}: {self.value} {self.unit} ({self.patient.get_full_name()})'
+
+

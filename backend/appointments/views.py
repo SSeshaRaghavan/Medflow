@@ -171,12 +171,17 @@ class BookAppointmentView(APIView):
             link='/patient',
         )
 
+        urgency_label = 'SOS Urgent' if is_sos else ('Follow-Up' if is_follow_up else 'Standard')
         create_notification(
             recipient=doctor,
-            title='New Patient in Queue',
-            message=f'Patient {request.user.get_full_name()} has booked ticket #{new_queue_number}. Complaint: {chief_complaint[:60]}',
-            notification_type='queue_update',
-            link='/doctor',
+            title='New Patient Booking',
+            message=(
+                f'{request.user.get_full_name()} booked {scheduled_date} {time_slot or "Queue"} '
+                f'(#{new_queue_number}, {urgency_label}): {chief_complaint[:60]}'
+            ),
+            notification_type='booking_created',
+            link=f'/doctor/patients/{request.user.id}',
+            booking=appointment,
         )
 
         if (active_count + 1) >= int(profile.max_queue_size * 0.8):
@@ -337,9 +342,23 @@ class CancelAppointmentView(APIView):
             recipient=appointment.patient,
             title='Appointment Cancelled',
             message=f'Consultation with Dr. {appointment.doctor.get_full_name()} was cancelled. Refund of ₹{refund_amount} processed.',
-            notification_type='appointment_cancelled',
+            notification_type='booking_cancelled',
             link='/patient',
+            booking=appointment,
         )
+
+        if request.user == appointment.patient:
+            create_notification(
+                recipient=appointment.doctor,
+                title='Booking Cancelled by Patient',
+                message=(
+                    f'{appointment.patient.get_full_name()} cancelled {appointment.scheduled_date} '
+                    f'{appointment.time_slot or "Queue"} (#{appointment.queue_number}).'
+                ),
+                notification_type='booking_cancelled',
+                link=f'/doctor/patients/{appointment.patient_id}',
+                booking=appointment,
+            )
 
         return Response({
             'message': 'Appointment cancelled successfully.',

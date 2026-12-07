@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { ShieldAlert, ArrowLeft, LogIn, FileQuestion } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
+import BackButton from '../components/BackButton';
 
 export default function AccessDenied({ isNotFound = false }) {
   const { user } = useAuth();
@@ -14,6 +15,9 @@ export default function AccessDenied({ isNotFound = false }) {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center p-4 transition-colors relative">
+      <div className="absolute top-4 left-4">
+        <BackButton />
+      </div>
       <div className="absolute top-4 right-4">
         <ThemeToggle />
       </div>
