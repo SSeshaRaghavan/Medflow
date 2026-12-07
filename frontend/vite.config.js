@@ -14,6 +14,13 @@ function jsxInJsPlugin() {
 
 export default defineConfig({
   plugins: [jsxInJsPlugin(), react()],
+  optimizeDeps: {
+    rolldownOptions: {
+      moduleTypes: {
+        '.js': 'jsx',
+      },
+    },
+  },
   server: {
     port: 3000,
     proxy: {
