@@ -4,25 +4,82 @@ MEDFLOW is an enterprise-grade medical workflow platform designed for non-critic
 
 ---
 
-## 1. System Architecture
+## 🏗️ 1. System Architecture
 
-```text
-[ React Frontend SPA (Tailwind CSS, Lucide Icons) ]
-                         |
-           (HTTPS / REST APIs / Polling)
-                         |
-           [ Nginx Reverse Proxy / SSL Termination ]
-                         |
-       +-----------------+-----------------+
-       |                                   |
-[ /static/, /media/ ]             [ Django Gunicorn WSGI ]
-(Direct Disk Serving)             (Port 8000)
-                                           |
-                         +-----------------+-----------------+
-                         |                                   |
-                 [ PostgreSQL 16+ ]                    [ Redis 7+ ]
-                 (Atomic Transactions,                 (Queue Sync &
-                  ROW-LEVEL LOCKS)                      Token Blacklist)
+### 🌐 Platform & Infrastructure Flow
+
+```mermaid
+flowchart TB
+    subgraph Clients["👥 Client Applications"]
+        P["🧑‍⚕️ Patient Portal (React + Vite PWA)"]
+        D["👨‍⚕️ Doctor Workspace (Queue, My Patients, Rx)"]
+        A["🛡️ Admin Console (Verification & Analytics)"]
+        SW["🔔 Service Worker (Web Push Notifications)"]
+    end
+
+    subgraph Edge["🚪 Edge & Static Delivery"]
+        N["⚡ Nginx Reverse Proxy (SSL / TLS Termination)"]
+        S["📦 Static & Media Storage (/static, /media, BloodWork)"]
+    end
+
+    subgraph Backend["⚙️ Application & API Tier"]
+        API["🐍 Django 5 + DRF (Gunicorn / ASGI Port 8000)"]
+        AUTH["🔐 SimpleJWT + RBAC (IsPatient / IsDoctor / IsAdmin)"]
+        MATCH["🎯 Smart Matching Engine (Dynamic Triage Scoring)"]
+        PUSH["📣 Notification & Web Push Service (VAPID / pywebpush)"]
+    end
+
+    subgraph Data["🗄️ Persistence, Cache & External Services"]
+        PG[("🐘 PostgreSQL (ACID + select_for_update Locks)")]
+        RD[("⚡ Redis 7+ (Queue Sync & JWT Blacklist)")]
+        PAY["💳 Razorpay Gateway (Order + HMAC Signature Verify)"]
+        PDF["📄 ReportLab Engine (SHA-256 Signed Rx PDFs)"]
+    end
+
+    P & D & A <-->|"🔒 HTTPS / REST + Polling"| N
+    PUSH -.->|"📲 Push Payload"| SW
+    N -->|"📁 Direct Disk"| S
+    N -->|"🔀 WSGI / ASGI"| API
+    API --> AUTH & MATCH & PUSH
+    API <-->|"🔒 Atomic Tx"| PG
+    API <-->|"⏱️ Fast Cache"| RD
+    API <-->|"💰 Verify Payment"| PAY
+    API -->|"🧾 Generate Rx"| PDF
+```
+
+### 🔄 End-to-End Consultation & Notification Sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Patient as 🧑‍⚕️ Patient
+    participant UI as 💻 React SPA
+    participant API as 🐍 Django REST API
+    participant DB as 🐘 PostgreSQL (Atomic Locks)
+    participant Pay as 💳 Razorpay
+    participant Push as 🔔 Notification & Push Service
+    actor Doctor as 👨‍⚕️ Doctor
+
+    Patient->>UI: 🔍 Search Symptoms & Select Specialty
+    UI->>API: GET /api/doctors/match/
+    API-->>UI: 🎯 Ranked Available Doctors (Triage Score)
+    Patient->>UI: 📅 Book Slot & Pay Consultation Fee
+    UI->>API: POST /api/appointments/book/
+    API->>DB: 🔒 transaction.atomic() + select_for_update()
+    API->>Pay: 💳 Verify Order & HMAC Signature
+    Pay-->>API: ✅ Payment Verified
+    DB-->>API: 🎟️ Queue Position Assigned
+    API->>Push: 📣 Create booking_created Notification
+    Push-->>Doctor: 🔔 Bell Alert + Web Push Notification
+    API-->>UI: ✅ HTTP 201 Booking Confirmed
+
+    Doctor->>UI: 📋 Open My Patients / Patient Detail
+    UI->>API: GET /api/doctor/patients/:id/
+    API->>DB: 📝 Log RecordAccessLog Audit Entry
+    DB-->>API: 🩺 Visits, Prescriptions & BloodWork
+    Doctor->>UI: 💊 Add Rx / 🩸 Upload BloodWork / ✅ Complete Visit
+    UI->>API: POST /api/doctor/visits/:id/complete/
+    API-->>UI: 📄 Finalized Visit & SHA-256 Rx PDF Ready
 ```
 
 ---
